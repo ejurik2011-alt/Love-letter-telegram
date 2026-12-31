@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Секретное сообщение</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:'Fira Code',monospace;user-select:none;-webkit-user-select:none}
+#intro{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;padding:0 22px;color:#fff;font-size:12px;transition:opacity .8s;z-index:2}
+#intro p{margin:0 0 9px;min-height:16px}
+#sys{color:#e0305a;text-shadow:0 0 8px #e0305a66}
+#ok{color:#4ade80;text-shadow:0 0 8px #4ade8088}
+#more{opacity:0;transition:opacity .6s;pointer-events:none}
+#more.on{opacity:1;pointer-events:auto}
+#more i{display:block;margin:16px 0}
+button{font:600 10px 'Fira Code',monospace;letter-spacing:1.5px;color:#fff;background:#a30026;border:1px solid #e0305a;padding:12px 18px;animation:glow 1.6s infinite alternate}
+@keyframes glow{from{background:#6e001c}to{background:#a8002a;box-shadow:0 0 18px #e0305a66}}
+small{display:block;margin-top:16px;color:#aaa;font-size:9px}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="intro">
+  <p id="sys"></p>
+  <p>[status] <span id="ok"></span></p>
+  <div id="more">
+    <i id="msg"></i>
+    <button>🔒 СЕКРЕТНОЕ СООБЩЕНИЕ</button>
+    <small>(или просто нажми в любом месте)</small>
+  </div>
+</div>
+<script>
+// ===== НАСТРОЙКИ =====
+const SYS = "[system] Initializing heart.PROTOCOL_v2.0...";
+const MSG = "> Секретное сообщение для тебя, открой его";
+const WORDS = ["I love you","Я тебя люблю","Ich liebe dich","Te amo","Ti amo","Je t'aime","Eu te amo","Seni seviyorum","Kocham cię","Я тебе кохаю","Ik hou van jou","Jag älskar dig","Σ' αγαπώ","愛してる","我爱你","사랑해","ฉันรักเธอ","मैं तुमसे प्यार करता हूँ","Anh yêu em","Aku cinta kamu"];
+const RED = [222,52,66];
+const OUTLINE_TIME = 6, FILL_TIME = 10, HOLD = 4, FADE = 2.5; // секунды
+// =====================
+
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) {
+  tg.ready(); tg.expand();
+  try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#000000'); tg.disableVerticalSwipes(); } catch(e) {}
+}
+const $ = id => document.getElementById(id);
+const cv = $('c'), x = cv.getContext('2d');
+let items = [], start = 0, ready = false;
+
+function type(i) {
+  $('sys').textContent = SYS.slice(0, i);
+  if (i < SYS.length) return setTimeout(type, 32, i + 1);
+  $('ok').textContent = 'READY';
+  $('msg').textContent = MSG;
+  $('more').classList.add('on');
+  ready = true;
+}
+setTimeout(type, 300, 0);
+
+// точка на контуре сердца, t от 0 до 2π
+const heart = t => [16*Math.sin(t)**3, 13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t)];
+
+let layer, lx, dpr;
+
+function sprite(o, color) {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = Math.ceil((o.w+4)*dpr); c.height = Math.ceil(o.size*1.8*dpr);
+  g.scale(dpr,dpr); g.font = `bold ${o.size}px Arial`;
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = color;
+  g.fillText(o.word, c.width/dpr/2, c.height/dpr/2);
+  return c;
+}
+
+function build() {
+  dpr = Math.min(devicePixelRatio || 1, 3);
+  const W = innerWidth, H = innerHeight;
+  cv.width = W*dpr; cv.height = H*dpr;
+  layer = document.createElement('canvas'); layer.width = cv.width; layer.height = cv.height;
+  lx = layer.getContext('2d');
+  const s = Math.min(W*.92/32, H*.7/29), base = s*32/360, cx = W/2, cy = H/2;
+  const poly = [];
+  for (let i = 0; i < 200; i++) {
+    const [px,py] = heart(i/200*Math.PI*2);
+    poly.push([cx + px*s, cy - (py+2.5)*s*.94]);
+  }
+  const inside = (a,b) => {
+    let r = false;
+    for (let i = 0, j = poly.length-1; i < poly.length; j = i++) {
+      const [x1,y1] = poly[i], [x2,y2] = poly[j];
+      if ((y1 > b) !== (y2 > b) && a < (x2-x1)*(b-y1)/(y2-y1)+x1) r = !r;
+    }
+    return r;
+  };
+  // карта занятых клеток: всё вне сердца занято сразу
+  const C = 1.5, left = cx-17*s, top = cy-16*s;
+  const cols = Math.ceil(34*s/C), rows = Math.ceil(32*s/C);
+  const used = new Uint8Array(cols*rows), free = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    if (inside(left+(c+.5)*C, top+(r+.5)*C)) free.push(r*cols+c);
+    else used[r*cols+c] = 1;
+  }
+  const widths = WORDS.map(w => { x.font = 'bold 100px Arial'; return x.measureText(w).width/100; });
+  items = [];
+  for (const [sz,tries] of [[9,120],[7.8,600],[6.8,5000],[5.8,1e6],[5,1e6],[4.2,1e6],[3.5,1e6]]) {
+    const size = sz*base;
+    const order = free.slice();
+    for (let i = order.length-1; i > 0; i--) {
+      const j = Math.random()*(i+1)|0; [order[i],order[j]] = [order[j],order[i]];
+    }
+    for (const cell of order.slice(0,tries)) {
+      for (let k = 0; k < (size < base*6 ? 8 : 1) && !used[cell]; k++) {
+      const n = Math.random()*WORDS.length|0, w = widths[n]*size;
+      const px = left+(cell%cols+.5)*C, py = top+(Math.floor(cell/cols)+.5)*C;
+      const c0 = Math.floor((px-w/2-left)/C), c1 = Math.floor((px+w/2-left)/C);
+      const r0 = Math.floor((py-size*.52-top)/C), r1 = Math.floor((py+size*.52-top)/C);
+      let ok = c0 >= 0 && r0 >= 0 && c1 < cols && r1 < rows;
+      for (let r = r0; ok && r <= r1; r++)
+        for (let c = c0; c <= c1; c++) if (used[r*cols+c]) { ok = false; break; }
+      if (!ok) continue;
+      for (let r = r0; r <= r1; r++) used.fill(1, r*cols+c0, r*cols+c1+1);
+      items.push({word:WORDS[n], x:px, y:py, w, size});
+      }
+    }
+  }
+  for (const o of items) {
+    let edge = 1e9;
+    for (const q of poly) edge = Math.min(edge, Math.hypot(Math.max(0,Math.abs(q[0]-o.x)-o.w/2), q[1]-o.y));
+    o.time = edge < s*.9 && o.size > base*4.5
+      ? ((Math.atan2(o.x-cx, cy-o.y) + Math.PI*2) % (Math.PI*2)) / (Math.PI*2) * OUTLINE_TIME
+      : OUTLINE_TIME + Math.random()*FILL_TIME;
+    o.white = sprite(o,'#fff'); o.red = sprite(o,`rgb(${RED})`);
+  }
+  items.sort((a,b) => a.time-b.time);
+}
+
+const smooth = v => { v = Math.min(1, Math.max(0,v)); return v*v*(3-2*v); };
+function put(g, img, o) {
+  g.drawImage(img, Math.round(o.x*dpr-img.width/2), Math.round(o.y*dpr-img.height/2));
+}
+
+let next = 0, active = [];
+function frame(now) {
+  const t = (now-start)/1000, end = OUTLINE_TIME + FILL_TIME + HOLD;
+  const fade = 1-smooth((t-end)/FADE);
+  while (next < items.length && items[next].time <= t) active.push(items[next++]);
+  // готовые слова один раз уходят в общий слой
+  active = active.filter(o => {
+    if (t-o.time < 1.4) return true;
+    put(lx, o.red, o); return false;
+  });
+  x.clearRect(0,0,cv.width,cv.height);
+  x.globalAlpha = fade; x.drawImage(layer,0,0);
+  for (const o of active) {
+    const age = t-o.time, inA = smooth(age/.5), k = smooth((age-.4)/1);
+    x.globalAlpha = inA*fade; put(x, o.red, o);
+    x.globalAlpha = inA*(1-k)*fade; put(x, o.white, o);
+  }
+  if (fade > 0) requestAnimationFrame(frame);
+  else ready = true; // тап — повторить
+}
+
+addEventListener('click', () => {
+  if (!ready) return;
+  ready = false;
+  try { tg.HapticFeedback.impactOccurred('medium'); } catch(e) {}
+  $('intro').style.opacity = 0;
+  $('intro').style.pointerEvents = 'none';
+  $('more').classList.remove('on');
+  setTimeout(() => { build(); next = 0; active = []; start = performance.now(); requestAnimationFrame(frame); }, 800);
+});
+</script>
+</body>
+</html>
